@@ -29,7 +29,8 @@ deno task tests:report # JSDoc examples with testscript, writes test.html
 1. Bump `version` in `deno.json` if the change is to be released.
 2. Run the tests above.
 3. Open the pull request. The `Test` workflow runs the same tasks and uploads
-   `test.html` as an artifact, linked from the summary of the workflow run.
+   `test.html` as an artifact, linked from a comment on the pull request (not
+   for forks) and from the summary of the workflow run.
 
 Pushing a tag publishes to JSR, so only tag after the pull request is merged.
 The tag must equal `version` in `deno.json`.
