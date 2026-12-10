@@ -1,0 +1,30 @@
+name: Test
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: denoland/setup-deno@v2
+      - run: deno task tests:report
+      # Upload the report and run the other tests even if an example failed.
+      - uses: actions/upload-artifact@v7
+        id: report
+        if: ${{ !cancelled() }}
+        with:
+          path: test.html
+          archive: false
+          if-no-files-found: error
+      - run: echo "[Test report (test.html)]($REPORT_URL)" >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        env:
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
+      - run: deno task tests
+        if: ${{ !cancelled() }}
