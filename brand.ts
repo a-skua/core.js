@@ -32,6 +32,11 @@ export type Brand<Type, ID extends string | symbol> =
   & { [_brand]: { [Key in ID]: never } };
 
 /**
+ * ```test
+ * (1): 1
+ * ("id"): "id"
+ * ```
+ *
  * @example type {@link Brand}
  * ```ts
  * type MyID = Brand<number, "MyID">;

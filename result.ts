@@ -94,6 +94,11 @@ export type InferOk<R extends Result<unknown, unknown>, T, E> = R extends
 /**
  * Creates an {@link OkInstance} containing the given value.
  *
+ * ```test
+ * (1): Result({ ok: true, value: 1 })
+ * (null): Result({ ok: true, value: null })
+ * ```
+ *
  * @example
  * ```ts
  * import { ok } from "@askua/core/result";
@@ -110,6 +115,13 @@ export function ok<T, E = never>(
 
 /**
  * Type guard that checks if a {@link Result} is {@link Ok}.
+ *
+ * ```test
+ * (ok(1)): true
+ * (err("is error")): false
+ * ({ ok: true, value: 1 }): true
+ * ({ ok: false, error: "is error" }): false
+ * ```
  *
  * @example
  * ```ts
@@ -173,6 +185,10 @@ export type InferErr<R extends Result<unknown, unknown>, T, E> = R extends
 /**
  * Creates an {@link ErrInstance} containing the given error.
  *
+ * ```test
+ * ("is error"): Result({ ok: false, error: "is error" })
+ * ```
+ *
  * @example
  * ```ts
  * import { err, ok } from "@askua/core/result";
@@ -189,6 +205,13 @@ export function err<T = never, E = Error>(
 
 /**
  * Type guard that checks if a {@link Result} is {@link Err}.
+ *
+ * ```test
+ * (err("is error")): true
+ * (ok(1)): false
+ * ({ ok: false, error: "is error" }): true
+ * ({ ok: true, value: 1 }): false
+ * ```
  *
  * @example
  * ```ts
@@ -226,6 +249,15 @@ export function isErr<T, E>(
  * ```
  */
 export type Result<T, E = Error> = Ok<T> | Err<E>;
+
+/**
+ * Converts a plain {@link Result} to a {@link ResultInstance}.
+ *
+ * ```test
+ * ({ ok: true, value: 1 }): ok(1)
+ * ({ ok: false, error: "is error" }): err("is error")
+ * ```
+ */
 export const Result: ResultToInstance & ResultStatic = Object.assign(
   toInstance,
   {

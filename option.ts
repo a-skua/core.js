@@ -101,6 +101,11 @@ export type InferSome<O extends Option<unknown>, T> = O extends
 /**
  * Creates a {@link SomeInstance} containing the given value.
  *
+ * ```test
+ * (1): Option({ some: true, value: 1 })
+ * (null): Option({ some: true, value: null })
+ * ```
+ *
  * @example
  * ```ts
  * import { some } from "@askua/core/option";
@@ -115,6 +120,13 @@ export function some<T>(value: T): SomeInstance<T> {
 
 /**
  * Type guard that checks if an {@link Option} is {@link Some}.
+ *
+ * ```test
+ * (some(1)): true
+ * (none()): false
+ * ({ some: true, value: 1 }): true
+ * ({ some: false }): false
+ * ```
  *
  * @example
  * ```ts
@@ -177,6 +189,10 @@ export type InferNone<O extends Option<unknown>, T> = O extends
 /**
  * Creates a {@link NoneInstance} representing the absence of a value.
  *
+ * ```test
+ * (): Option({ some: false })
+ * ```
+ *
  * @example
  * ```ts
  * import { none, some } from "@askua/core/option";
@@ -191,6 +207,13 @@ export function none<T>(): InferNone<OptionInstance<T>, T> {
 
 /**
  * Type guard that checks if an {@link Option} is {@link None}.
+ *
+ * ```test
+ * (none()): true
+ * (some(1)): false
+ * ({ some: false }): true
+ * ({ some: true, value: 1 }): false
+ * ```
  *
  * @example
  * ```ts
@@ -235,6 +258,15 @@ export function isNone<T>(
  * ```
  */
 export type Option<T> = Some<T> | None;
+
+/**
+ * Converts a plain {@link Option} to an {@link OptionInstance}.
+ *
+ * ```test
+ * ({ some: true, value: 1 }): some(1)
+ * ({ some: false }): none()
+ * ```
+ */
 export const Option: OptionToInstance & OptionStatic = Object.assign(
   toInstance,
   {
