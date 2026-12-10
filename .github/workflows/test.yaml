@@ -1,0 +1,49 @@
+name: Test
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+    outputs:
+      report-url: ${{ steps.report.outputs.artifact-url }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+      - run: deno task tests:report
+      # Upload the report and run the other tests even if an example failed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: report
+        if: ${{ !cancelled() }}
+        with:
+          path: test.html
+          archive: false
+          if-no-files-found: error
+      - run: echo "[Test report (test.html)]($REPORT_URL)" >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        env:
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
+      - run: deno task tests
+        if: ${{ !cancelled() }}
+
+  # A separate job, so that code from the pull request never runs with write
+  # permissions. The token is read-only on pull requests from forks.
+  comment:
+    needs: test
+    if: ${{ !cancelled() && needs.test.outputs.report-url != '' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-slim
+    permissions:
+      pull-requests: write
+    steps:
+      - run: gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none --body "[Test report (test.html)]($REPORT_URL) for $HEAD_SHA (tests - $RESULT)"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPORT_URL: ${{ needs.test.outputs.report-url }}
+          RESULT: ${{ needs.test.result }}
