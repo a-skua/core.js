@@ -51,6 +51,10 @@
       ]
     }
   },
+  "minimumDependencyAge": {
+    "age": "P1D",
+    "exclude": ["jsr:@askua/testscript"]
+  },
   "imports": {
     "@std/assert": "jsr:@std/assert@1"
   }
