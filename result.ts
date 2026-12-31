@@ -4,17 +4,57 @@
  * This module provides {@link Result}<T, E> = {@link Ok}<T> | {@link Err}<E>,
  * and {@link ResultInstance}<T, E> with chainable methods.
  *
+ * ## Plain objects and instances
+ *
+ * - {@link Result}<T, E> is the plain data: `{ ok: true, value: T }` or
+ *   `{ ok: false, error: E }`. It has no methods. Use it for data that crosses a
+ *   boundary, such as JSON.
+ * - {@link ResultInstance}<T, E> is the same data with the methods below.
+ *   {@link ok}, {@link err} and `Result.*` return instances.
+ * - An instance is assignable to `Result<T, E>`. To go the other way, call
+ *   `Result(plain)`, e.g. after `JSON.parse`, which drops the methods.
+ *
+ * `E` defaults to `Error`, but can be any type.
+ *
+ * ## Methods
+ *
+ * | method                 | on {@link Ok}                                    | on {@link Err}           |
+ * | ---------------------- | ------------------------------------------------ | ------------------------ |
+ * | `.map(fn)`             | `ok(fn(value))`                                  | itself                   |
+ * | `.and(fn)`             | `fn(value)`, which returns a `Result`            | itself                   |
+ * | `.or(fn)`              | itself                                           | `fn(error)`, a `Result`  |
+ * | `.filter(isOk, onErr)` | itself if `isOk(value)`, or `err(onErr(value))`  | itself                   |
+ * | `.filter(isOk)`        | itself if `isOk(value)`, or else `err(value)`    | itself                   |
+ * | `.tee(fn)`             | calls `fn(value)`, returns itself                | itself                   |
+ * | `.unwrap(fn)`          | `value`                                          | `fn(error)`              |
+ * | `.unwrap()`            | `value`                                          | throws                   |
+ * | `.lazy()` … `.eval()`  | the same methods with async callbacks            | the same                 |
+ *
+ * There is no method to map only the error: use `.or((e) => err(toOther(e)))`.
+ *
+ * To create or combine results, see {@link ResultStatic}: `Result.try`,
+ * `Result.fromOption`, `Result.and`, `Result.or` and `Result.lazy`.
+ *
+ * Exceptions are caught only by `Result.try`, not in the callbacks of the methods.
+ *
  * ## Why Object-based?
  *
  * Object-based representation allows seamless JSON serialization between server and browser:
  *
  * ```ts
+ * import { Result } from "@askua/core/result";
+ *
  * const json = '{"ok":true,"value":1}';
- * const result: Result<number> = JSON.parse(json);
+ * const result: Result<number, string> = JSON.parse(json);
  * if (result.ok) {
  *   console.log(result.value); // 1
  * }
+ *
+ * Result(result).map((n) => n + 1); // ok(2)
  * ```
+ *
+ * `JSON.stringify` turns an `Error` into `{}`. If a result is sent as JSON, use a
+ * serializable error such as a string or a plain object.
  *
  * @example Basic usage
  * ```ts
@@ -24,6 +64,32 @@
  *   .filter((n) => n >= 0.5, (n) => new Error(`too small: ${n}`))
  *   .map((n) => n.toFixed(2))
  *   .unwrap(() => "0.00");
+ * ```
+ *
+ * @example Return a Result from a function
+ * ```ts
+ * import { assertEquals } from "@std/assert";
+ * import { err, ok, type ResultInstance } from "@askua/core/result";
+ *
+ * function parse(text: string): ResultInstance<number, string> {
+ *   const n = Number(text);
+ *   return Number.isNaN(n) ? err(`not a number: ${text}`) : ok(n);
+ * }
+ *
+ * assertEquals(parse("1").map((n) => n + 1), ok(2));
+ * assertEquals(parse("a").map((n) => n + 1), err("not a number: a"));
+ * ```
+ *
+ * @example Catch exceptions and convert the error
+ * ```ts
+ * import { assertEquals } from "@std/assert";
+ * import { err, Result } from "@askua/core/result";
+ *
+ * const result = Result.try(() => new URL("invalid"))
+ *   .map((url) => url.host)
+ *   .or(() => err("not a URL"));
+ *
+ * assertEquals(result, err("not a URL"));
  * ```
  *
  * @example Async operations with lazy
@@ -60,7 +126,13 @@ import * as _ from "./internal/result.ts";
  * ```
  */
 export interface Ok<T> {
+  /**
+   * Always `true`. Discriminates {@link Ok} from {@link Err}.
+   */
   readonly ok: true;
+  /**
+   * The success value.
+   */
   readonly value: T;
 }
 
@@ -151,7 +223,13 @@ export function isOk<T, E>(
  * ```
  */
 export interface Err<E> {
+  /**
+   * Always `false`. Discriminates {@link Err} from {@link Ok}.
+   */
   readonly ok: false;
+  /**
+   * The error. Any type, not only `Error`.
+   */
   readonly error: E;
 }
 
@@ -183,7 +261,11 @@ export type InferErr<R extends Result<unknown, unknown>, T, E> = R extends
   ResultContext<unknown, unknown> ? ErrInstance<T, E> : Err<E>;
 
 /**
- * Creates an {@link ErrInstance} containing the given error.
+ * Creates an {@link ErrInstance} containing the given error. It does not throw.
+ *
+ * The first type parameter is the type of the success value, as in
+ * `err<number, string>("is error")`. Give both when they cannot be inferred from
+ * the context.
  *
  * ```test
  * ("is error"): Result({ ok: false, error: "is error" })
@@ -230,7 +312,10 @@ export function isErr<T, E>(
 }
 
 /**
- * Union of {@link Ok} or {@link Err}
+ * Union type of {@link Ok}<T> | {@link Err}<E>. `E` defaults to `Error`.
+ *
+ * Use {@link isOk} or {@link isErr} for type narrowing,
+ * or convert to {@link ResultInstance} for chainable methods.
  *
  * @example Plain Object
  * ```ts
@@ -245,13 +330,19 @@ export function isErr<T, E>(
  * import { Result, type ResultInstance } from "@askua/core/result";
  *
  * const plain: Result<number> = { ok: true, value: 1 };
- * const b: Result<number> = Result(plain);
+ * const instance: ResultInstance<number> = Result(plain);
  * ```
  */
 export type Result<T, E = Error> = Ok<T> | Err<E>;
 
 /**
  * Converts a plain {@link Result} to a {@link ResultInstance}.
+ *
+ * Call it to get the methods back on a plain object, e.g. after `JSON.parse`. It
+ * only looks at the `ok` property and does not validate the object.
+ *
+ * It is also the namespace of the functions in {@link ResultStatic}, such as
+ * `Result.try` and `Result.and`.
  *
  * ```test
  * ({ ok: true, value: 1 }): ok(1)
@@ -302,7 +393,10 @@ export type InferResult<R extends Result<unknown, unknown>, T, E> = R extends
 export type ResultInstance<T, E = Error> = Result<T, E> & ResultContext<T, E>;
 
 /**
- * WIP
+ * WIP: a compact serialized form of {@link Result}.
+ *
+ * Nothing in this package produces or accepts it yet. `JSON.stringify` on a
+ * {@link Result} gives the object form.
  *
  * @example
  * ```ts
@@ -373,6 +467,12 @@ export interface ResultContext<T, E>
     c.Unwrap<T>,
     c.Lazy<T> {
   /**
+   * Calls `fn` with the value and returns the {@link Result} it returns. Returns
+   * itself without calling `fn` on {@link Err}.
+   *
+   * Use it to chain functions that return a {@link Result} themselves (known as
+   * `flatMap` or `andThen` elsewhere). If `fn` returns a bare value, use `map`.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -393,6 +493,12 @@ export interface ResultContext<T, E>
   ): InferResult<R, AndT<R>, AndE<R, E>>;
 
   /**
+   * Returns itself on {@link Ok}. On {@link Err}, calls `fn` with the error and
+   * returns the {@link Result} it returns.
+   *
+   * Use it to recover with `ok(...)`, or to convert the error with `err(...)`. For a
+   * bare fallback value, use `unwrap`.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -409,6 +515,12 @@ export interface ResultContext<T, E>
   ): InferResult<R, OrT<R, T>, OrE<InferE<R> extends never ? Result<T, E> : R>>;
 
   /**
+   * Transforms the value with `fn` and wraps it in {@link Ok} again. Returns itself
+   * without calling `fn` on {@link Err}.
+   *
+   * The result is always wrapped: `fn` returning a {@link Result} gives a nested one.
+   * Use `and` for that.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -423,6 +535,12 @@ export interface ResultContext<T, E>
   map<U>(fn: (value: T) => U): ResultInstance<U, E>;
 
   /**
+   * Returns itself if `isOk` returns `true` for the value, or else {@link Err}.
+   *
+   * The error is the result of `onErr`, or **the value itself if `onErr` is omitted**.
+   * With a type guard, the type of the value is narrowed. Returns itself without
+   * calling anything on {@link Err}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -444,17 +562,32 @@ export interface ResultContext<T, E>
    * ```
    */
   filter<U extends T>(isOk: (value: T) => value is U): ResultInstance<U, T | E>;
+  /**
+   * Returns itself, narrowed by the type guard `isOk`, or else {@link Err} with the
+   * result of `onErr`.
+   */
   filter<U extends T, F>(
     isOk: (value: T) => value is U,
     onErr: (value: T) => F,
   ): ResultInstance<U, E | F>;
+  /**
+   * Returns itself if `isOk` returns `true` for the value, or else {@link Err} with
+   * the value itself as the error.
+   */
   filter(isOk: (value: T) => boolean): ResultInstance<T, T | E>;
+  /**
+   * Returns itself if `isOk` returns `true` for the value, or else {@link Err} with
+   * the result of `onErr`.
+   */
   filter<F>(
     isOk: (value: T) => boolean,
     onErr: (value: T) => F,
   ): ResultInstance<T, E | F>;
 
   /**
+   * Calls `callback` with the value for a side effect such as logging, and returns
+   * itself. `callback` is not called on {@link Err}, and its return value is ignored.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -478,6 +611,9 @@ export interface ResultContext<T, E>
   tee(callback: (value: T) => void): ResultInstance<T, E>;
 
   /**
+   * Returns the value. On {@link Err}, returns the result of `orElse`, which receives
+   * the error, or throws if `orElse` is omitted.
+   *
    * @example
    * ```ts
    * import { assertEquals, assertThrows } from "@std/assert";
@@ -491,13 +627,22 @@ export interface ResultContext<T, E>
    * const c = err("error");
    * assertThrows(() => c.unwrap());
    * ```
-   *
-   * @throws {Error} when called on {@link Err} and no orElse is provided
    */
   unwrap<U>(orElse: (error: E) => U): T | U;
+  /**
+   * Returns the value, or throws on {@link Err}. Prefer `unwrap(orElse)` unless the
+   * result is known to be {@link Ok}.
+   *
+   * @throws {Error} when called on {@link Err}: the error itself if it is an `Error`,
+   * or else a new `Error` with the error as its message
+   */
   unwrap(): T;
 
   /**
+   * Converts to a {@link ResultLazyContext}, whose methods accept callbacks that
+   * return a `Promise`. Nothing runs until `eval()` is called. If the value itself is
+   * a `Promise`, it is awaited first.
+   *
    * @example to {@link ResultLazyContext}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -518,6 +663,9 @@ export interface ResultContext<T, E>
   lazy(): ResultLazyContext<Awaited<T>, E, ResultInstance<Awaited<T>, E>>;
 
   /**
+   * Returns `Ok(value)` or `Err(error)`, for logging. Use `JSON.stringify` to
+   * serialize.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -551,6 +699,13 @@ type InferResultLazy<
  *
  * Operations are deferred until {@link ResultLazyContext.eval | eval()} is called.
  *
+ * The methods are those of {@link ResultContext}, except that the callbacks may
+ * return a `Promise`, which is awaited before the next operation. There is no
+ * `unwrap` here: call it on the result, as in `(await lazy.eval()).unwrap()`.
+ *
+ * Each method adds the operation to the same object and returns it, so do not
+ * branch from a stored lazy context. Create a new one for each chain.
+ *
  * @example
  * ```ts
  * import { Result, ok } from "@askua/core/result";
@@ -567,6 +722,9 @@ export interface ResultLazyContext<
   Eval extends Result<T, E> = ResultInstance<T, E>,
 > extends c.LazyContext<T>, c.And<T>, c.Or<T>, c.Map<T>, c.Filter<T>, c.Tee<T> {
   /**
+   * Adds an operation that calls `andThen` with the value and continues with the
+   * {@link Result} it returns. Skipped on {@link Err}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -592,6 +750,9 @@ export interface ResultLazyContext<
   ): InferResultLazy<R, AndT<R>, AndE<R, E>, Eval>;
 
   /**
+   * Adds an operation that calls `orElse` with the error and continues with the
+   * {@link Result} it returns. Skipped on {@link Ok}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -617,6 +778,8 @@ export interface ResultLazyContext<
   ): InferResultLazy<R, OrT<R, T>, OrE<R>, Eval>;
 
   /**
+   * Adds an operation that transforms the value with `fn`. Skipped on {@link Err}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -641,6 +804,13 @@ export interface ResultLazyContext<
   ): InferResultLazy<R, Awaited<AndT<R>>, E, Eval>;
 
   /**
+   * Adds an operation that turns {@link Ok} into {@link Err} unless `isOk` returns
+   * `true` for the value. Skipped on {@link Err}.
+   *
+   * The error is the result of `err`, or **the value itself if `err` is omitted**.
+   * `isOk` may return a `Promise`, but `err` is not awaited. With a type guard, the
+   * type of the value is narrowed.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -681,19 +851,34 @@ export interface ResultLazyContext<
   filter<U extends T>(
     isOk: (value: T) => value is U,
   ): InferResultLazy<Eval, U, T | E, Eval>;
+  /**
+   * Adds an operation that narrows the value with the type guard `isOk`, or else
+   * continues with {@link Err} with the result of `err`.
+   */
   filter<U extends T, F>(
     isOk: (value: T) => value is U,
     err: (value: T) => F,
   ): InferResultLazy<Eval, U, E | F, Eval>;
+  /**
+   * Adds an operation that keeps {@link Ok} if `isOk` returns, or resolves to, `true`,
+   * or else continues with {@link Err} with the value itself as the error.
+   */
   filter(
     isOk: (value: T) => OrPromise<boolean>,
   ): InferResultLazy<Eval, T, T | E, Eval>;
+  /**
+   * Adds an operation that keeps {@link Ok} if `isOk` returns, or resolves to, `true`,
+   * or else continues with {@link Err} with the result of `err`.
+   */
   filter<F>(
     isOk: (value: T) => OrPromise<boolean>,
     err: (value: T) => F,
   ): InferResultLazy<Eval, T, E | F, Eval>;
 
   /**
+   * Adds an operation that calls `callback` with the value for a side effect. A
+   * returned `Promise` is awaited. Skipped on {@link Err}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -711,6 +896,30 @@ export interface ResultLazyContext<
   ): InferResultLazy<Eval, T, E, Eval>;
 
   /**
+   * Runs the operations in order and resolves to the resulting {@link Result}.
+   *
+   * The promise rejects if a callback throws or rejects; it does not become
+   * {@link Err}. Wrap code that may fail in `Result.try` and chain it with `and`.
+   * Calling `eval()` again runs the operations again.
+   *
+   * @example Turn a rejection into {@link Err}
+   * ```ts
+   * import { assertEquals } from "@std/assert";
+   *
+   * const load = (id: number): Promise<string> =>
+   *   id > 0 ? Promise.resolve(`user ${id}`) : Promise.reject("not found");
+   *
+   * const a = await ok(1).lazy()
+   *   .and((id) => Result.try(() => load(id)))
+   *   .eval();
+   * assertEquals(a, ok("user 1"));
+   *
+   * const b = await ok(0).lazy()
+   *   .and((id) => Result.try(() => load(id)))
+   *   .eval();
+   * assertEquals(b, err("not found"));
+   * ```
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -724,6 +933,8 @@ export interface ResultLazyContext<
   eval(): Promise<Eval>;
 
   /**
+   * Returns the source and the pending operations as a string, for debugging.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -760,6 +971,8 @@ export interface ResultLazyContext<
  */
 export interface ResultStatic {
   /**
+   * Same as the function {@link ok}.
+   *
    * @example {@link ResultStatic.ok}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -770,6 +983,8 @@ export interface ResultStatic {
   ok: typeof ok;
 
   /**
+   * Same as the function {@link err}.
+   *
    * @example {@link ResultStatic.err}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -780,6 +995,20 @@ export interface ResultStatic {
   err: typeof err;
 
   /**
+   * Combines results into one: {@link Ok} of a tuple of all values if every argument
+   * is {@link Ok}, or else the first {@link Err}.
+   *
+   * Each argument is a {@link Result}, a `Promise` of one, or a function that
+   * returns either. They are evaluated in order, one after another, and functions
+   * after the one that decides the result are not called.
+   *
+   * If any argument is async, use `await` on the return value and not `.then()`:
+   * it is typed as a `Promise`, but is the plain result when an earlier argument
+   * already decides it.
+   *
+   * Not to be confused with the method `and`, which passes the value to a callback.
+   * The functions here take no arguments.
+   *
    * @example sync {@link ResultStatic.and}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -849,6 +1078,17 @@ export interface ResultStatic {
     : unknown;
 
   /**
+   * Returns the first {@link Ok} among the arguments, or the last {@link Err} if there
+   * is none.
+   *
+   * Each argument is a {@link Result}, a `Promise` of one, or a function that
+   * returns either. They are evaluated in order, one after another, and functions
+   * after the one that decides the result are not called.
+   *
+   * If any argument is async, use `await` on the return value and not `.then()`:
+   * it is typed as a `Promise`, but is the plain result when an earlier argument
+   * already decides it.
+   *
    * @example sync {@link ResultStatic.or}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -919,6 +1159,12 @@ export interface ResultStatic {
     : unknown;
 
   /**
+   * Starts a {@link ResultLazyContext} from a {@link Result}, a `Promise` of one, or a
+   * function that returns either. A function is not called until `eval()`.
+   *
+   * Use it when the result itself comes from an async function. If you already have an
+   * instance, `result.lazy()` does the same.
+   *
    * @example to {@link ResultLazyContext}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -943,6 +1189,11 @@ export interface ResultStatic {
     : unknown;
 
   /**
+   * Converts an {@link Option} to a {@link Result}: {@link Some} becomes {@link Ok}
+   * with the same value, and {@link None} becomes {@link Err} with `null`.
+   *
+   * Chain `.or(() => err(...))` to give the error a meaning.
+   *
    * @example from {@link Option}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -956,10 +1207,26 @@ export interface ResultStatic {
    * ```
    */
   fromOption<T>(o: Some<T>): OkInstance<T, null>;
+  /**
+   * Converts {@link None} to {@link Err} with `null`.
+   */
   fromOption<T>(o: None): ErrInstance<T, null>;
+  /**
+   * Converts {@link Some} to {@link Ok}, and {@link None} to {@link Err} with `null`.
+   */
   fromOption<T>(o: Option<T>): ResultInstance<T, null>;
 
   /**
+   * Calls `fn` and returns {@link Ok} with what it returns, or {@link Err} with what
+   * it throws.
+   *
+   * If `fn` returns a `Promise`, returns a `Promise` that resolves to {@link Ok} or
+   * {@link Err} and does not reject.
+   *
+   * The type of the error is `unknown`, because anything can be thrown. Convert it
+   * with `.or((e) => err(...))`, or specify it with `Result.try<T, E>(...)`, which is
+   * not checked.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -973,6 +1240,17 @@ export interface ResultStatic {
    *   throw new Error("is error");
    * });
    * assertEquals(b, err(new Error("is error")));
+   * ```
+   *
+   * @example async
+   * ```ts
+   * import { assertEquals } from "@std/assert";
+   *
+   * const a = await Result.try(() => Promise.resolve(1));
+   * assertEquals(a, ok(1));
+   *
+   * const b = await Result.try(() => Promise.reject("is error"));
+   * assertEquals(b, err("is error"));
    * ```
    */
   try<T, E = unknown>(
