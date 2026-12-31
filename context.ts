@@ -1,9 +1,28 @@
 /**
+ * Interfaces of the methods shared by `Option` and `Result`.
+ *
+ * Internal to this package: use `OptionContext` and `ResultContext`, which have
+ * the precise types.
+ *
+ * @module
+ */
+
+/**
  * ## Context Type
+ *
+ * A container of a value `T`, such as `Option<T>` or `Result<T, E>`.
  */
 export type Context<_> = object;
 
+/**
+ * ## Lazy Context
+ *
+ * A {@link Context} whose operations are deferred until `eval()` is called.
+ */
 export interface LazyContext<T> extends Context<T> {
+  /**
+   * Runs the deferred operations.
+   */
   eval(): Promise<Context<T>>;
 }
 
@@ -25,6 +44,9 @@ export interface LazyContext<T> extends Context<T> {
  * ```
  */
 export interface And<T> extends Context<T> {
+  /**
+   * Calls `andThen` with the value and returns its result, if there is a value.
+   */
   and<U>(andThen: (value: T) => Context<U>): Context<U>;
 }
 
@@ -43,6 +65,9 @@ export interface And<T> extends Context<T> {
  * ```
  */
 export interface Or<T> extends Context<T> {
+  /**
+   * Calls `orElse` and returns its result, if there is no value.
+   */
   or<U>(orElse: () => Context<U>): Context<T | U>;
 }
 
@@ -64,6 +89,9 @@ export interface Or<T> extends Context<T> {
  * ```
  */
 export interface Map<T> extends Context<T> {
+  /**
+   * Transforms the value, if there is one.
+   */
   map<U>(then: (value: T) => U): Context<U>;
 }
 
@@ -82,7 +110,7 @@ export interface Map<T> extends Context<T> {
  * ```
  */
 export interface Filter<T> extends Context<T> {
-  /** */
+  /** Keeps the value only if `then` returns `true`. */
   filter(then: (value: T) => boolean): Context<T>;
 }
 
@@ -98,6 +126,9 @@ export interface Filter<T> extends Context<T> {
  * ```
  */
 export interface Tee<T> extends Context<T> {
+  /**
+   * Calls `then` with the value for a side effect, if there is one.
+   */
   tee(then: (value: T) => void): Context<T>;
 }
 
@@ -119,7 +150,13 @@ export interface Tee<T> extends Context<T> {
  * ```
  */
 export interface Unwrap<T> extends Context<T> {
+  /**
+   * Returns the value, or the result of `orElse` if there is none.
+   */
   unwrap<U>(orElse: () => U): T | U;
+  /**
+   * Returns the value, or throws if there is none.
+   */
   unwrap(): T;
 }
 
@@ -141,5 +178,8 @@ export interface Unwrap<T> extends Context<T> {
  *  ```
  */
 export interface Lazy<T> extends Context<T> {
+  /**
+   * Converts to a {@link LazyContext}, which accepts async callbacks.
+   */
   lazy(): LazyContext<T>;
 }

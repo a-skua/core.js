@@ -4,16 +4,50 @@
  * This module provides {@link Option}<T> = {@link Some}<T> | {@link None},
  * and {@link OptionInstance}<T> with chainable methods.
  *
+ * ## Plain objects and instances
+ *
+ * - {@link Option}<T> is the plain data: `{ some: true, value: T }` or
+ *   `{ some: false }`. It has no methods. Use it for data that crosses a boundary,
+ *   such as JSON.
+ * - {@link OptionInstance}<T> is the same data with the methods below.
+ *   {@link some}, {@link none} and `Option.*` return instances.
+ * - An instance is assignable to `Option<T>`. To go the other way, call
+ *   `Option(plain)`, e.g. after `JSON.parse`, which drops the methods.
+ *
+ * ## Methods
+ *
+ * | method                | on {@link Some}                         | on {@link None}      |
+ * | --------------------- | --------------------------------------- | -------------------- |
+ * | `.map(fn)`            | `some(fn(value))`                       | `none()`             |
+ * | `.and(fn)`            | `fn(value)`, which returns an `Option`  | `none()`             |
+ * | `.or(fn)`             | itself                                  | `fn()`, an `Option`  |
+ * | `.filter(fn)`         | itself if `fn(value)`, or else `none()` | `none()`             |
+ * | `.tee(fn)`            | calls `fn(value)`, returns itself       | itself               |
+ * | `.unwrap(fn)`         | `value`                                 | `fn()`               |
+ * | `.unwrap()`           | `value`                                 | throws               |
+ * | `[...option]`         | `[value]`                               | `[]`                 |
+ * | `.lazy()` … `.eval()` | the same methods with async callbacks   | the same             |
+ *
+ * To create or combine options, see {@link OptionStatic}: `Option.fromNullable`,
+ * `Option.fromResult`, `Option.and`, `Option.or` and `Option.lazy`.
+ *
+ * Exceptions thrown in callbacks are not caught. Use `Result.try` of
+ * `@askua/core/result` for code that may throw.
+ *
  * ## Why Object-based?
  *
  * Object-based representation allows seamless JSON serialization between server and browser:
  *
  * ```ts
+ * import { Option } from "@askua/core/option";
+ *
  * const json = '{"some":true,"value":1}';
  * const option: Option<number> = JSON.parse(json);
  * if (option.some) {
  *   console.log(option.value); // 1
  * }
+ *
+ * Option(option).map((n) => n + 1); // some(2)
  * ```
  *
  * @example Basic usage
@@ -24,6 +58,30 @@
  *   .filter((n) => n >= 0.5)
  *   .map((n) => n.toFixed(2))
  *   .unwrap(() => "0.00");
+ * ```
+ *
+ * @example Return an Option from a function
+ * ```ts
+ * import { assertEquals } from "@std/assert";
+ * import { none, type OptionInstance, some } from "@askua/core/option";
+ *
+ * function half(n: number): OptionInstance<number> {
+ *   return n % 2 === 0 ? some(n / 2) : none();
+ * }
+ *
+ * assertEquals(half(4).and(half), some(1));
+ * assertEquals(half(6).and(half), none());
+ * ```
+ *
+ * @example From a nullable value
+ * ```ts
+ * import { assertEquals } from "@std/assert";
+ * import { Option } from "@askua/core/option";
+ *
+ * const ports = new Map([["http", 80]]);
+ *
+ * const port = Option.fromNullable(ports.get("https")).unwrap(() => 443);
+ * assertEquals(port, 443);
  * ```
  *
  * @example Iterable spread
@@ -68,7 +126,13 @@ import * as _ from "./internal/option.ts";
  * ```
  */
 export interface Some<T> {
+  /**
+   * Always `true`. Discriminates {@link Some} from {@link None}.
+   */
   readonly some: true;
+  /**
+   * The contained value.
+   */
   readonly value: T;
 }
 /**
@@ -100,6 +164,9 @@ export type InferSome<O extends Option<unknown>, T> = O extends
 
 /**
  * Creates a {@link SomeInstance} containing the given value.
+ *
+ * The value is not inspected: `some(null)` is still {@link Some}. Use
+ * `Option.fromNullable` to turn `null` and `undefined` into {@link None}.
  *
  * ```test
  * (1): Option({ some: true, value: 1 })
@@ -156,6 +223,9 @@ export function isSome<T>(
  * ```
  */
 export interface None {
+  /**
+   * Always `false`. Discriminates {@link None} from {@link Some}.
+   */
   readonly some: false;
 }
 
@@ -188,6 +258,9 @@ export type InferNone<O extends Option<unknown>, T> = O extends
 
 /**
  * Creates a {@link NoneInstance} representing the absence of a value.
+ *
+ * Give the type of the missing value, as in `none<number>()`, when it cannot be
+ * inferred from the context.
  *
  * ```test
  * (): Option({ some: false })
@@ -262,6 +335,12 @@ export type Option<T> = Some<T> | None;
 /**
  * Converts a plain {@link Option} to an {@link OptionInstance}.
  *
+ * Call it to get the methods back on a plain object, e.g. after `JSON.parse`. It
+ * only looks at the `some` property and does not validate the object.
+ *
+ * It is also the namespace of the functions in {@link OptionStatic}, such as
+ * `Option.fromNullable` and `Option.and`.
+ *
  * ```test
  * ({ some: true, value: 1 }): some(1)
  * ({ some: false }): none()
@@ -311,7 +390,10 @@ export type InferOption<O extends Option<unknown>, T> = O extends
 export type OptionInstance<T> = Option<T> & OptionContext<T>;
 
 /**
- * WIP
+ * WIP: a compact serialized form of {@link Option}.
+ *
+ * Nothing in this package produces or accepts it yet. `JSON.stringify` on an
+ * {@link Option} gives the object form.
  *
  * @example
  * ```ts
@@ -378,6 +460,12 @@ export interface OptionContext<T>
     Iterable<T>,
     c.Lazy<T> {
   /**
+   * Calls `fn` with the value and returns the {@link Option} it returns. Returns
+   * {@link None} without calling `fn` on {@link None}.
+   *
+   * Use it to chain functions that return an {@link Option} themselves (known as
+   * `flatMap` or `andThen` elsewhere). If `fn` returns a bare value, use `map`.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -394,6 +482,11 @@ export interface OptionContext<T>
   ): InferOption<O, AndT<O>>;
 
   /**
+   * Returns itself on {@link Some}. On {@link None}, calls `fn` and returns the
+   * {@link Option} it returns.
+   *
+   * Use it for a fallback that is an {@link Option}. For a bare value, use `unwrap`.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -410,6 +503,12 @@ export interface OptionContext<T>
   ): InferOption<O, OrT<O, T>>;
 
   /**
+   * Transforms the value with `fn` and wraps it in {@link Some} again. Returns
+   * {@link None} without calling `fn` on {@link None}.
+   *
+   * The result is always wrapped: `fn` returning `null` gives `some(null)`, and `fn`
+   * returning an {@link Option} gives a nested one. Use `and` for the latter.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -424,6 +523,9 @@ export interface OptionContext<T>
   map<U>(fn: (value: T) => U): OptionInstance<U>;
 
   /**
+   * Returns itself if `fn` returns `true` for the value, or else {@link None}. With a
+   * type guard, the type of the value is narrowed.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -439,9 +541,15 @@ export interface OptionContext<T>
    * ```
    */
   filter<U extends T>(fn: (value: T) => value is U): OptionInstance<U>;
+  /**
+   * Returns itself if `fn` returns `true` for the value, or else {@link None}.
+   */
   filter(fn: (value: T) => boolean): OptionInstance<T>;
 
   /**
+   * Calls `fn` with the value for a side effect such as logging, and returns itself.
+   * `fn` is not called on {@link None}, and its return value is ignored.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -465,6 +573,9 @@ export interface OptionContext<T>
   tee(fn: (value: T) => void): OptionInstance<T>;
 
   /**
+   * Returns the value. On {@link None}, returns the result of `fn`, or throws if `fn`
+   * is omitted.
+   *
    * @example
    * ```ts
    * import { assertEquals, assertThrows } from "@std/assert";
@@ -478,13 +589,21 @@ export interface OptionContext<T>
    * const c = none();
    * assertThrows(() => c.unwrap());
    * ```
-   *
-   * @throws {Error} when called on {@link None} without argument
    */
   unwrap<U>(fn: () => U): T | U;
+  /**
+   * Returns the value, or throws on {@link None}. Prefer `unwrap(fn)` unless the
+   * value is known to be there.
+   *
+   * @throws {Error} when called on {@link None}
+   */
   unwrap(): T;
 
   /**
+   * Converts to an {@link OptionLazyContext}, whose methods accept callbacks that
+   * return a `Promise`. Nothing runs until `eval()` is called. If the value itself is
+   * a `Promise`, it is awaited first.
+   *
    * @example to {@link OptionLazyContext}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -504,6 +623,8 @@ export interface OptionContext<T>
   lazy(): OptionLazyContext<Awaited<T>, OptionInstance<Awaited<T>>>;
 
   /**
+   * Returns `Some(value)` or `None`, for logging. Use `JSON.stringify` to serialize.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -534,6 +655,13 @@ type InferOptionLazy<
  *
  * Operations are deferred until {@link OptionLazyContext.eval | eval()} is called.
  *
+ * The methods are those of {@link OptionContext}, except that the callbacks may
+ * return a `Promise`, which is awaited before the next operation. There is no
+ * `unwrap` here: call it on the result, as in `(await lazy.eval()).unwrap()`.
+ *
+ * Each method adds the operation to the same object and returns it, so do not
+ * branch from a stored lazy context. Create a new one for each chain.
+ *
  * @example
  * ```ts
  * import { Option, some } from "@askua/core/option";
@@ -549,6 +677,9 @@ export interface OptionLazyContext<
   Eval extends Option<T>,
 > extends c.LazyContext<T>, c.And<T>, c.Or<T>, c.Map<T>, c.Filter<T>, c.Tee<T> {
   /**
+   * Adds an operation that calls `andThen` with the value and continues with the
+   * {@link Option} it returns. Skipped on {@link None}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -570,6 +701,9 @@ export interface OptionLazyContext<
   >(andThen: (value: T) => OrPromise<O>): InferOptionLazy<O, AndT<O>, Eval>;
 
   /**
+   * Adds an operation that calls `orElse` on {@link None} and continues with the
+   * {@link Option} it returns. Skipped on {@link Some}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -591,6 +725,8 @@ export interface OptionLazyContext<
   >(orElse: () => OrPromise<O>): InferOptionLazy<O, OrT<O, T>, Eval>;
 
   /**
+   * Adds an operation that transforms the value with `fn`. Skipped on {@link None}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -612,6 +748,9 @@ export interface OptionLazyContext<
   ): InferOptionLazy<Eval, Awaited<U>, Eval>;
 
   /**
+   * Adds an operation that turns {@link Some} into {@link None} unless `fn` returns
+   * `true` for the value. With a type guard, the type of the value is narrowed.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -635,9 +774,16 @@ export interface OptionLazyContext<
   filter<U extends T>(
     fn: (value: T) => value is U,
   ): InferOptionLazy<Eval, U, Eval>;
+  /**
+   * Adds an operation that turns {@link Some} into {@link None} unless `fn` returns,
+   * or resolves to, `true` for the value.
+   */
   filter(fn: (value: T) => OrPromise<boolean>): InferOptionLazy<Eval, T, Eval>;
 
   /**
+   * Adds an operation that calls `callback` with the value for a side effect. A
+   * returned `Promise` is awaited. Skipped on {@link None}.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -665,6 +811,11 @@ export interface OptionLazyContext<
   tee(callback: (value: T) => OrPromise<void>): InferOptionLazy<Eval, T, Eval>;
 
   /**
+   * Runs the operations in order and resolves to the resulting {@link Option}.
+   *
+   * The promise rejects if a callback throws or rejects; it does not become
+   * {@link None}. Calling `eval()` again runs the operations again.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -678,6 +829,8 @@ export interface OptionLazyContext<
   eval(): Promise<Eval>;
 
   /**
+   * Returns the source and the pending operations as a string, for debugging.
+   *
    * @example
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -715,6 +868,8 @@ export interface OptionLazyContext<
  */
 export type OptionStatic = {
   /**
+   * Same as the function {@link some}.
+   *
    * @example {@link OptionStatic.some}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -725,6 +880,8 @@ export type OptionStatic = {
   some: typeof some;
 
   /**
+   * Same as the function {@link none}.
+   *
    * @example {@link OptionStatic.none}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -735,6 +892,20 @@ export type OptionStatic = {
   none: typeof none;
 
   /**
+   * Combines options into one: {@link Some} of a tuple of all values if every
+   * argument is {@link Some}, or else {@link None}.
+   *
+   * Each argument is an {@link Option}, a `Promise` of one, or a function that
+   * returns either. They are evaluated in order, one after another, and functions
+   * after the one that decides the result are not called.
+   *
+   * If any argument is async, use `await` on the return value and not `.then()`:
+   * it is typed as a `Promise`, but is the plain result when an earlier argument
+   * already decides it.
+   *
+   * Not to be confused with the method `and`, which passes the value to a callback.
+   * The functions here take no arguments.
+   *
    * @example sync {@link OptionStatic.and}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -797,6 +968,17 @@ export type OptionStatic = {
     : unknown;
 
   /**
+   * Returns the first {@link Some} among the arguments, or {@link None} if there is
+   * none.
+   *
+   * Each argument is an {@link Option}, a `Promise` of one, or a function that
+   * returns either. They are evaluated in order, one after another, and functions
+   * after the one that decides the result are not called.
+   *
+   * If any argument is async, use `await` on the return value and not `.then()`:
+   * it is typed as a `Promise`, but is the plain result when an earlier argument
+   * already decides it.
+   *
    * @example sync {@link OptionStatic.or}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -860,6 +1042,12 @@ export type OptionStatic = {
     : unknown;
 
   /**
+   * Starts an {@link OptionLazyContext} from an {@link Option}, a `Promise` of one, or
+   * a function that returns either. A function is not called until `eval()`.
+   *
+   * Use it when the option itself comes from an async function. If you already have an
+   * instance, `option.lazy()` does the same.
+   *
    * @example {@link OptionStatic.lazy} to {@link OptionLazyContext}
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -884,6 +1072,12 @@ export type OptionStatic = {
     : unknown;
 
   /**
+   * Converts a {@link Result} to an {@link Option}: {@link Ok} becomes {@link Some}
+   * with the same value, and {@link Err} becomes what `orElse` returns.
+   *
+   * **Throws on {@link Err} if `orElse` is omitted**; it does not return {@link None}.
+   * Pass `() => none()` to discard the error.
+   *
    * @throws {Error} when result is Err and no orElse function provided
    *
    * @example from {@link Ok}
@@ -917,18 +1111,39 @@ export type OptionStatic = {
    * ```
    */
   fromResult<T>(result: Ok<T>): SomeInstance<T>;
+  /**
+   * Converts {@link Err} to the {@link Option} returned by `orElse`, which receives the error.
+   */
   fromResult<T, E, O extends Option<T> = OptionInstance<T>>(
     result: Err<E>,
     orElse: (e: E) => O,
   ): ReturnType<typeof orElse>;
+  /**
+   * Throws, because there is no `orElse` to handle the {@link Err}.
+   *
+   * @throws {Error} always, with the error as `cause`
+   */
   fromResult<E>(result: Err<E>): void;
+  /**
+   * Converts {@link Ok} to {@link Some}, and {@link Err} to the {@link Option} returned
+   * by `orElse`, which receives the error.
+   */
   fromResult<T, E, O extends Option<T> = OptionInstance<T>>(
     result: Result<T, E>,
     orElse: (e: E) => O,
   ): OptionInstance<T> | ReturnType<typeof orElse>;
+  /**
+   * Converts {@link Ok} to {@link Some}, and throws on {@link Err}. Pass `orElse` to
+   * handle the error instead.
+   *
+   * @throws {Error} when the result is {@link Err}, with the error as `cause`
+   */
   fromResult<T, E>(result: Result<T, E>): OptionInstance<T> | void;
 
   /**
+   * Converts `null` and `undefined` to {@link None}, and any other value to
+   * {@link Some}. Other falsy values such as `0`, `""` and `false` are {@link Some}.
+   *
    * @example from non-nullable value
    * ```ts
    * import { assertEquals } from "@std/assert";
@@ -954,7 +1169,13 @@ export type OptionStatic = {
    * ```
    */
   fromNullable<T>(value: NonNullable<T>): SomeInstance<T>;
+  /**
+   * Converts `null` or `undefined` to {@link None}.
+   */
   fromNullable<T>(value: null | undefined): NoneInstance<T>;
+  /**
+   * Converts a value that may be `null` or `undefined` to an {@link Option}.
+   */
   fromNullable<T>(value: T | null | undefined): OptionInstance<T>;
 };
 
