@@ -1,13 +1,13 @@
 {
   "version": "5",
   "specifiers": {
-    "jsr:@askua/testscript@0.1.0": "0.1.0",
+    "jsr:@askua/testscript@0.5.2": "0.5.2",
     "jsr:@std/assert@1": "1.0.7",
     "jsr:@std/internal@^1.0.5": "1.0.5"
   },
   "jsr": {
-    "@askua/testscript@0.1.0": {
-      "integrity": "d5b2cc245c9c87f3906f4c49b712838b9d691a2cd8579ebbf5a5a795cc1707c7"
+    "@askua/testscript@0.5.2": {
+      "integrity": "d924bba639c05656210e855d7ff80277d263eabf52b026e6c5fc4e6ed9d4777e"
     },
     "@std/assert@1.0.7": {
       "integrity": "64ce9fac879e0b9f3042a89b3c3f8ccfc9c984391af19e2087513a79d73e28c3",
